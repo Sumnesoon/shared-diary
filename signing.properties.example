@@ -1,0 +1,4 @@
+storeFile=../keystore/shared-diary.jks
+storePassword=
+keyAlias=
+keyPassword=

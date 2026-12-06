@@ -1,0 +1,23 @@
+name: Build Android
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Compile debug APK and release policy
+        run: gradle :app:assembleDebug :app:bundleDebugClassesToRuntimeJar
+      - name: Exercise release comparison
+        run: |
+          classes=$(find app/build/intermediates/runtime_app_classes_jar/debug -name classes.jar -print -quit)
+          std=$(find ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/1.9.24 -name '*.jar' -print -quit)
+          java -cp "$classes:$std" scripts/ReleasePolicyCheck.java
