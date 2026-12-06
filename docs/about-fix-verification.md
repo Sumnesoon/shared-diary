@@ -51,7 +51,7 @@ SettingRow 自身的标题和内容已有 Column。缺少的是两组 SettingRow
 - 比较以 versionCode 为依据并核验数字 versionName。安装版本高于远程版本时显示明确状态。
 - 关于页作者和鸣谢按 Column 垂直排列。继续使用 LightPalette.forSettings 的灰白配色。
 - 发布同步脚本在写入元数据前下载 APK、核对字节数及可用的 SHA-256、验证 APK 签名和 AndroidManifest 中的包名/版本/构建号，写入后复核返回字段。
-- 正式版本发布仍需完成设备验收和真实服务成功链路。当前正式 Release 为空，数据库保持空记录。
+- 正式 Release 已发布并上传 APK，线上版本表已写入 2.9.11（40）；设备验收和界面端到端检查仍未完成。
 
 ## 3. 修改文件
 
@@ -102,8 +102,8 @@ Android Context、SharedPreferences、网络状态、Compose 状态和 OkHttp �
 | 作者与鸣谢布局代码 | PASS | 外层 Column，原有文字完整，内容自适应高度 |
 | 默认/放大字体、不同宽度与密度 | NOT TESTED | 模拟器启动崩溃，缺实际渲染截图 |
 | 深色模式下关于页灰白外观 | NOT TESTED | 代码固定浅色 palette，设备渲染未验证 |
-| 正常版本检查的真实成功链路 | NOT TESTED | GitHub 无正式 Release，数据库无版本记录 |
-| 正式 Release 与下载资源 | FAIL | 当前没有正式 Release 或 APK 附件 |
+| 正常版本检查的真实成功链路 | PASS（数据） | 真实 GitHub Release 与线上版本记录一致，服务层按 verifyRelease 规则复核；手机界面仍未验收 |
+| 正式 Release 与下载资源 | PASS | v2.9.11 已发布，APK 附件可下载且 SHA-256 与本地包一致 |
 | 发布同步脚本 | PASS | 隔离的 8 个场景，包含真实 APK 文件与真实 aapt/apksigner 核验 |
 | Release 和 Debug 构建 | PASS | 最终日志 BUILD SUCCESSFUL，85 项任务 |
 | Release lintVital | PASS | 最终构建通过 |
@@ -131,6 +131,23 @@ SHA-256 为 A91FFE435FE8BDCF5E002AAFCB34B3A307876B44D232084118BEC4B38D069B8B。
 硬件加速检测也提示 Windows Hypervisor Platform 配置未就绪。
 运行截图、放大字体/不同密度的显示验收、手机生命周期和持久化测试均标记 NOT TESTED。
 
-本次已修复客户端处理和线上网址约束，但生产发布链路仍缺正式 Release 与 APK 附件。
-完成设备验收后，必须依次同步源码、创建 Release 并上传对应 APK、验证实际下载，再同步版本表。
-现阶段尚未发布正式版本，也未将 2.9.11 写入线上版本表。
+生产发布链路已完成：正式 Release v2.9.11 已发布并上传 APK，实际下载核验通过，线上版本表已写入 2.9.11（40）。
+设备运行截图和界面端到端验收仍为 NOT TESTED，不影响已发布的安装包与版本记录。
+
+## 7. 正式发布与版本表同步
+
+2026-12-06 完成 GitHub 正式发布和线上版本表登记。
+
+| 项目 | 结果 |
+| --- | --- |
+| Release 页面 | https://github.com/Sumnesoon/shared-diary/releases/tag/v2.9.11 |
+| 标签 | v2.9.11，指向提交 adbc268510c9f148890c1e96b1696faaeb2269f8 |
+| 标题 | 共享日记 2.9.11（40） |
+| 附件 | shared-diary-2.9.11-40.apk，7189589 字节，state=uploaded |
+| 实际下载 | 7189589 字节，SHA-256 A91FFE43…069B8B，与本地包一致 |
+| latest 接口 | HTTP 200，非草稿、非预发布，latest 指向该版本 |
+| 版本表记录 | platform=android，version_name=2.9.11，version_code=40，release_url 与 Release 页面一致 |
+| 同步工作流 | run 47619134149 重跑后 success |
+| 一致性复核 | 标签、页面地址、附件、更新说明、发布时间共九项逐项 PASS |
+
+随后新增的源码提交不影响该标签指向的已发布构建。
