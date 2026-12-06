@@ -37,6 +37,7 @@ internal fun UpdateConnectivity(updates: ReleaseUpdates) {
     DisposableEffect(updates, updates.automatic) {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) { scope.launch { updates.onDisconnected() } }
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) scope.launch { updates.onConnected() }
             }
@@ -61,7 +62,7 @@ private fun AboutContent(back: () -> Unit) {
     val updates = LocalUpdates.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
+    val busy = updates.checking
     var message by remember { mutableStateOf("") }
     var offer by remember { mutableStateOf<VerifiedRelease?>(null) }
     Column(Modifier.fillMaxSize().background(Palette.Bg)) {
@@ -71,27 +72,34 @@ private fun AboutContent(back: () -> Unit) {
                 SettingRow("当前安装版本", BuildConfig.VERSION_NAME)
                 SettingRow("当前构建号", BuildConfig.VERSION_CODE.toString())
                 SettingRow("最新可用版本", updates.latest.ifBlank { "尚未核实" })
+                SettingRow("最近一次成功检查", if (updates.lastSuccess == 0L) "尚无成功时间记录" else DateFormat.getDateTimeInstance().format(Date(updates.lastSuccess)))
                 SettingRow("最近一次检查", if (updates.lastCheck == 0L) "尚未检查" else DateFormat.getDateTimeInstance().format(Date(updates.lastCheck)))
             }
             SectionCard(Palette.ModuleReminder, AppIcons.Refresh, "版本更新") {
                 SettingRow("自动检查版本更新", trailing = { NeutralSwitch(updates.automatic, updates::enable) })
-                SettingRow(if (busy) "正在检查…" else "检查更新", onClick = if (busy) null else ({
-                    busy = true
+                SettingRow(if (busy) "正在检查更新…" else "检查更新", onClick = if (busy) null else ({
+                    message = ""
                     scope.launch {
                         try {
                             val result = updates.checkRelease()
-                            message = if (result.newer) "" else "当前已经是最新版本。"
+                            message = when {
+                                result.newer -> ""
+                                BuildConfig.VERSION_CODE > result.code -> "当前安装版本高于最新正式版本。"
+                                else -> "当前已是最新版本"
+                            }
                             if (result.newer) offer = result
                         } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) {
-                            android.util.Log.w("ReleaseUpdates", "Manual version check failed", e)
-                            message = "检查更新失败，请检查网络后重试。"
-                        } finally { busy = false }
+                        catch (_: ReleaseFailure) { /* The shared state displays the recorded error. */ }
                     }
                 }))
-                if (message.isNotBlank()) Hint(message)
+                if (!busy) (updates.message.ifBlank { message }).takeIf { it.isNotBlank() }?.let { Hint(it) }
             }
-            PaperCard { SettingRow("作者", "Wanpoyal"); SettingRow("鸣谢", "陪伴我的人们") }
+            PaperCard {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SettingRow("作者", "Wanpoyal")
+                    SettingRow("鸣谢", "陪伴我的人们")
+                }
+            }
         }
     }
     offer?.let { release -> AppDialog("发现新版本，是否前往 GitHub 下载？", { offer = null }) {

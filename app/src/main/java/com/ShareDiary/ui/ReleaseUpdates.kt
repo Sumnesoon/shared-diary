@@ -8,21 +8,25 @@ import androidx.compose.runtime.*
 import com.ShareDiary.BuildConfig
 import com.ShareDiary.data.Config
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONArray
-import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
-internal class ReleaseUpdates(context: Context) {
+internal class ReleaseUpdates(context: Context, private val scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("app_updates", Context.MODE_PRIVATE)
     private val network = context.getSystemService(ConnectivityManager::class.java)
-    private val client = OkHttpClient()
-    private val mutex = Mutex()
+    private val client = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build()
+    private var pending: Deferred<Result<VerifiedRelease>>? = null
+    var checking by mutableStateOf(false)
+        private set
     var automatic by mutableStateOf(prefs.getBoolean("auto", false))
         private set
     var lastCheck by mutableLongStateOf(prefs.getLong("checked", 0L))
+        private set
+    var lastSuccess by mutableLongStateOf(prefs.getLong("success", 0L))
+        private set
+    var message by mutableStateOf(prefs.getString("lastError", "").orEmpty())
         private set
     var latest by mutableStateOf(prefs.getString("latest", "").orEmpty())
         private set
@@ -34,37 +38,70 @@ internal class ReleaseUpdates(context: Context) {
         if (!value) prompt = false
         prefs.edit().putBoolean("auto", value).apply()
     }
-    fun online() = network.getNetworkCapabilities(network.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-    private fun read(url: String, supabase: Boolean = false): String {
-        val request = Request.Builder().url(url).apply { if (supabase) header("apikey", Config.PUBLISHABLE_KEY) }.build()
-        return client.newCall(request).execute().use { response ->
-            check(response.isSuccessful) { "HTTP " + response.code }
-            requireNotNull(response.body).string()
+    private fun online() = network.getNetworkCapabilities(network.activeNetwork)
+        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+
+    private fun read(url: String, db: Boolean, allowMissing: Boolean): String? {
+        val source = if (db) "Supabase" else "GitHub"
+        val request = Request.Builder().url(url).header("User-Agent", "SharedDiary-Android/" + BuildConfig.VERSION_NAME)
+        if (db) request.header("apikey", Config.PUBLISHABLE_KEY)
+        else request.header("Accept", "application/vnd.github+json")
+        try {
+            client.newCall(request.build()).execute().use { response ->
+                Log.i("ReleaseUpdates", "$source HTTP ${response.code}")
+                if (response.code == 404 && allowMissing) return null
+                if (!response.isSuccessful) throw ReleaseFailure(httpFailure(source, response.code,
+                    response.header("X-RateLimit-Remaining") == "0" || response.header("Retry-After") != null))
+                return response.body?.string() ?: throw ReleaseFailure("版本数据异常，请稍后重试。")
+            }
+        } catch (e: IOException) {
+            // Keep stack frames and transport type without logging request headers or response bodies.
+            throw ReleaseFailure("暂时无法连接${source}，请稍后重试。", e)
         }
     }
-    suspend fun checkRelease(): VerifiedRelease = mutex.withLock {
-        try {
-            check(online())
-            val release = withContext(Dispatchers.IO) {
-                val db = JSONArray(read(Config.REST_BASE + "/app_releases?platform=eq.android&select=version_name,version_code,release_url,changelog,published_at&order=version_code.desc&limit=1", true)).getJSONObject(0)
-                val gh = JSONObject(read("https://api.github.com/repos/Sumnesoon/shared-diary/releases/latest"))
-                val name = db.getString("version_name")
-                val code = db.getInt("version_code")
-                val assets = gh.getJSONArray("assets")
-                verifyRelease(name, code, db.getString("release_url"), db.getString("changelog"), db.getString("published_at"),
-                    gh.getString("tag_name"), gh.getString("html_url"), gh.getString("body"), gh.getString("published_at"),
-                    !gh.getBoolean("draft") && !gh.getBoolean("prerelease"),
-                    (0 until assets.length()).map { assets.getJSONObject(it).getString("browser_download_url") },
-                    BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
-            }
-            latest = release.name
-            prefs.edit().putString("latest", latest).apply()
-            release
-        } finally {
+
+    private fun query(): VerifiedRelease {
+        if (!online()) throw ReleaseFailure("网络连接异常，请稍后重试。")
+        return lookupRelease(Config.REST_BASE, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, ::read)
+    }
+
+    // All callers enter on Main. A page leaving composition cancels its wait only.
+    suspend fun checkRelease(): VerifiedRelease {
+        pending?.let { return it.await().getOrThrow() }
+        val task = scope.async(start = CoroutineStart.LAZY) {
+            checking = true
             lastCheck = System.currentTimeMillis()
             prefs.edit().putLong("checked", lastCheck).apply()
+            message = ""
+            try {
+                val result = withContext(Dispatchers.IO) { query() }
+                if (!result.newer) prompt = false
+                latest = result.name
+                lastSuccess = System.currentTimeMillis()
+                prefs.edit().putString("latest", latest).putLong("success", lastSuccess).remove("lastError").apply()
+                Result.success(result)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                val failure = when (e) {
+                    is ReleaseFailure -> e
+                    is IllegalStateException -> ReleaseFailure("GitHub 与版本数据库尚未同步。", e)
+                    else -> ReleaseFailure("版本数据异常，请稍后重试。", e)
+                }
+                message = failure.message.orEmpty()
+                prefs.edit().putString("lastError", message).apply()
+                val detail = failure.cause ?: failure
+                Log.w("ReleaseUpdates", message + " " + detail.javaClass.name + "\n" + detail.stackTrace.joinToString("\n"))
+                Result.failure(failure)
+            } finally { checking = false; pending = null }
         }
+        pending = task
+        return task.await().getOrThrow()
     }
+
+    fun onDisconnected() {
+        if (!online()) lastAuto = -60000L
+    }
+
     suspend fun onConnected() {
         val now = android.os.SystemClock.elapsedRealtime()
         if (!automatic || !online() || now - lastAuto < 60000) return
@@ -75,8 +112,7 @@ internal class ReleaseUpdates(context: Context) {
                 prompt = true
                 prefs.edit().putInt("prompted", result.code).apply()
             }
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { Log.w("ReleaseUpdates", "Automatic version check failed", e) }
+        } catch (_: ReleaseFailure) { /* checkRelease has recorded the failure. */ }
     }
 }
 

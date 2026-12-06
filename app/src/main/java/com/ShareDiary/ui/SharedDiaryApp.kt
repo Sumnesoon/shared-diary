@@ -30,7 +30,8 @@ fun SharedDiaryApp(
     onPendingConsumed: () -> Unit
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current.applicationContext
-    val updates = remember(ctx) { ReleaseUpdates(ctx) }
+    val updateScope = androidx.compose.runtime.rememberCoroutineScope()
+    val updates = remember(ctx, updateScope) { ReleaseUpdates(ctx, updateScope) }
     UpdateConnectivity(updates)
     val state by vm.state.collectAsState()
     val tutorial = remember { TutorialController() }

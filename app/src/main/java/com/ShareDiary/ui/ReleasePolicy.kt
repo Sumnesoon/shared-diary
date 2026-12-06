@@ -17,6 +17,7 @@ internal fun verifyRelease(
     tag: String, gitUrl: String, gitNotes: String, gitTime: String,
     stable: Boolean, assets: List<String>, installed: String, installedCode: Int
 ): VerifiedRelease {
+    require(code > 0 && Regex("""[0-9]+(\.[0-9]+){2}""").matches(name))
     val page = "$RELEASES/tag/v$name"
     val asset = "$RELEASES/download/v$name/shared-diary-$name-$code.apk"
     fun normalizeNotes(text: String) = text.replace("\r\n", "\n").trim()
@@ -32,4 +33,14 @@ internal fun verifyRelease(
         "Release mismatch: database=$name ($code), GitHub=$tag, expected asset=$asset"
     }
     return VerifiedRelease(name, code, gitNotes, compareRelease(installed, installedCode, name, code))
+}
+
+internal class ReleaseFailure(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+internal fun httpFailure(source: String, code: Int, limitHeader: Boolean) = when {
+    code == 429 || (code == 403 && limitHeader) -> "服务器请求受到限制，请稍后重试。"
+    code == 401 || code == 403 -> "${source}拒绝访问，请检查版本服务权限。"
+    code == 404 -> if (source == "GitHub") "找不到更新仓库或无权访问。" else "版本数据表不可用。"
+    code in 500..599 -> "${source}服务暂时不可用，请稍后重试。"
+    else -> "${source}版本请求失败，请稍后重试。"
 }

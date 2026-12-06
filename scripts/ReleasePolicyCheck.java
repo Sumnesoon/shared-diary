@@ -19,6 +19,13 @@ class ReleasePolicyCheck {
         expect(!ReleasePolicyKt.compareRelease("2.9.10", 39, "2.9.10", 39));
         expect(ReleasePolicyKt.compareRelease("2.9.10", 39, "2.9.10", 40));
         rejects(() -> ReleasePolicyKt.compareRelease("3.0.0", 41, "2.9.99", 42));
+        expect(ReleasePolicyKt.compareRelease("2.9.10", 39, "2.9.11", 40));
+        for (String source : List.of("GitHub", "Supabase")) {
+            expect(ReleasePolicyKt.httpFailure(source, 403, true).equals(ReleasePolicyKt.httpFailure(source, 429, false)));
+            expect(!ReleasePolicyKt.httpFailure(source, 403, false).equals(ReleasePolicyKt.httpFailure(source, 429, false)));
+            expect(ReleasePolicyKt.httpFailure(source, 401, false).equals(ReleasePolicyKt.httpFailure(source, 403, false)));
+            expect(!ReleasePolicyKt.httpFailure(source, 503, false).equals(ReleasePolicyKt.httpFailure(source, 404, false)));
+        }
         String page = ReleasePolicyKt.RELEASES + "/tag/v2.9.10";
         String file = ReleasePolicyKt.RELEASES + "/download/v2.9.10/shared-diary-2.9.10-39.apk";
         String time = "2026-12-05T12:00:00Z";
