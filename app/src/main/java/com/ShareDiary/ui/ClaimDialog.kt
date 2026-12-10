@@ -259,7 +259,7 @@ private fun ClaimCandidateRow(candidate: ClaimCandidate, enabled: Boolean, onCla
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                "${if (candidate.role == "creator") "创建者" else "成员"} · ${candidate.joinedAt.take(10)} 加入",
+                "${if (candidate.role == "creator") "创建者" else "成员"} · ${dateKeyOf(candidate.joinedAt)} 加入",
                 style = MaterialTheme.typography.labelSmall,
                 color = Palette.TextMuted
             )
@@ -409,7 +409,7 @@ private fun SelectableCandidateRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                "${if (candidate.role == "creator") "创建者" else "成员"} · ${candidate.joinedAt.take(10)} 加入",
+                "${if (candidate.role == "creator") "创建者" else "成员"} · ${dateKeyOf(candidate.joinedAt)} 加入",
                 style = MaterialTheme.typography.labelSmall,
                 color = Palette.TextMuted
             )
