@@ -48,7 +48,8 @@ data class ClaimCandidate(
     val oldUid: String,
     val nickname: String,
     val role: String,
-    val joinedAt: String
+    val joinedAt: String,
+    val roomId: Long = 0L
 )
 
 /** 自动认领结果：claimed=false 表示没有可认领的邮箱映射或已被认领。 */

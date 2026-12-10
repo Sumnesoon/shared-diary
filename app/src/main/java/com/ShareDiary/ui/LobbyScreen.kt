@@ -97,6 +97,8 @@ fun LobbyScreen(vm: AppViewModel, state: UiState) {
                         Divider()
                         SettingRow(if (state.busy) "正在刷新…" else "刷新数据", "同步最新的日记与成员状态", if (state.busy) null else ({ vm.openLobby() }), icon = AppIcons.Refresh)
                         Divider()
+                        SettingRow("认领旧身份", "把旧日记里的内容合并到当前账号", { vm.openAutoClaimList() }, icon = AppIcons.Person)
+                        Divider()
                         SettingRow("账号与成员", "个人信息 · 成员管理", { account = true }, icon = AppIcons.People)
                     }
                 }
@@ -124,6 +126,8 @@ fun LobbyScreen(vm: AppViewModel, state: UiState) {
     }
     if (tutorial?.visible != true) {
         EmailClaimDialog(vm, state)
+        AutoClaimDialog(vm, state)
+        AutoClaimConfirmDialog(vm, state)
         ManualClaimDialog(vm, state)
     }
 }

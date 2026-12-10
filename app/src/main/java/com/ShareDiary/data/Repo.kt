@@ -183,6 +183,39 @@ class Repo(private val api: CloudApi, private val session: SessionStore) {
             .put("p_old_uid", oldUid)
             .put("p_nickname", if (nickname.isNullOrBlank()) JSONObject.NULL else nickname)
         val rows = JSONArray(api.rpc("claim_identity", body.toString()))
+        return parseClaimResult(rows)
+    }
+
+    /**
+     * 全库候选：members 对已登录用户可读，直接列出所有还没被认领的旧身份。
+     * 用于登录后自动弹出「认领旧身份」，不需要邀请码。
+     */
+    suspend fun listLegacyCandidates(): List<ClaimCandidate> {
+        val json = api.select("/members?select=room_id,owner_id,nickname,role,joined_at&is_legacy=eq.true&order=joined_at.asc")
+        val rows = JSONArray(json)
+        return (0 until rows.length()).map { i ->
+            val o = rows.getJSONObject(i)
+            ClaimCandidate(
+                oldUid = o.str("owner_id"),
+                nickname = o.str("nickname"),
+                role = o.str("role"),
+                joinedAt = o.str("joined_at"),
+                roomId = o.longOrZero("room_id")
+            )
+        }
+    }
+
+    /** 按房间 id 认领（claim_identity_by_room 内部复用 claim_identity），客户端不需要邀请码。 */
+    suspend fun claimIdentityByRoom(roomId: Long, oldUid: String, nickname: String?): ClaimResult {
+        val body = JSONObject()
+            .put("p_room", roomId)
+            .put("p_old_uid", oldUid)
+            .put("p_nickname", if (nickname.isNullOrBlank()) JSONObject.NULL else nickname)
+        val rows = JSONArray(api.rpc("claim_identity_by_room", body.toString()))
+        return parseClaimResult(rows)
+    }
+
+    private fun parseClaimResult(rows: JSONArray): ClaimResult {
         val o = if (rows.length() > 0) rows.getJSONObject(0) else throw ApiException("认领失败：服务未返回结果")
         return ClaimResult(
             roomId = o.longOrZero("room_id_out"),

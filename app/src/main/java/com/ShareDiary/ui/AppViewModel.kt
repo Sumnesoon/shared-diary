@@ -69,7 +69,11 @@ data class ClaimUiState(
     val candidates: List<ClaimCandidate> = emptyList(),
     val candidatesLoaded: Boolean = false,
     val pendingJoin: Boolean = false,
-    val fromAutoDeny: Boolean = false
+    val fromAutoDeny: Boolean = false,
+    /** 登录后自动弹出的全局认领列表（不需要邀请码）。 */
+    val autoOpen: Boolean = false,
+    val selected: ClaimCandidate? = null,
+    val confirmOpen: Boolean = false
 )
 
 data class UiState(
@@ -126,6 +130,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var presenceJob: Job? = null
     private var membersSheetOpen = false
     private var autoClaimChecked = false
+    /** 登录后自动弹「旧身份列表」只做一次，避免每次刷新大厅都弹。 */
+    private var autoListChecked = false
 
     init {
         _state.update {
@@ -297,6 +303,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loadReminderIntoState()
         if (appForeground) startPresenceLoop()
         autoClaimChecked = false
+        autoListChecked = false
         viewModelScope.launch { loadLobbyAndMaybeClaim() }
     }
 
@@ -308,6 +315,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         presenceJob?.cancel()
         presenceJob = null
         autoClaimChecked = false
+        autoListChecked = false
         viewModelScope.launch {
             runCatching { repo.markOffline() }
             api.signOut()
@@ -351,10 +359,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 进入大厅后先按邮箱预览旧身份；只预览，不直接改数据。 */
+    /** 进入大厅后先按邮箱预览旧身份；没有邮箱匹配再自动列出全库旧身份。 */
     private suspend fun loadLobbyAndMaybeClaim() {
         loadLobby()
         maybePromptEmailClaim()
+        maybeAutoClaimList()
+    }
+
+    /**
+     * 登录后自动弹出「认领旧身份」列表：members 对登录用户可读，不需要邀请码。
+     * 已认领/已忽略的账号不再自动弹；大厅的手动入口不受影响。
+     */
+    private suspend fun maybeAutoClaimList() {
+        if (autoListChecked) return
+        val claim = _state.value.claim
+        if (claim.autoOpen || claim.manualOpen || claim.autoPrompt != null) return
+        val uid = session.uid
+        if (uid.isEmpty()) return
+        autoListChecked = true
+        if (uiPrefs.getBoolean("claim_done_$uid", false)) return
+        if (uiPrefs.getBoolean("claim_auto_dismissed_$uid", false)) return
+        val candidates = runCatching { repo.listLegacyCandidates() }.getOrNull() ?: return
+        if (candidates.isEmpty()) return
+        _state.update {
+            it.copy(
+                claim = it.claim.copy(
+                    autoOpen = true,
+                    selected = null,
+                    confirmOpen = false,
+                    candidates = candidates,
+                    candidatesLoaded = true,
+                    manualError = null
+                )
+            )
+        }
     }
 
     private suspend fun maybePromptEmailClaim() {
@@ -388,6 +426,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         presenceJob?.cancel()
         presenceJob = null
         autoClaimChecked = false
+        autoListChecked = false
         session.clear()
         clearWebSession()
         _state.update {
@@ -649,6 +688,86 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value.rooms.firstOrNull { it.id == roomId }?.let { openRoom(it) }
             } catch (e: Throwable) {
                 _state.update { it.copy(claim = it.claim.copy(manualBusy = false, manualError = e.message ?: "加入失败")) }
+            }
+        }
+    }
+
+    // ---------------- 登录后自动认领（两级确认） ----------------
+
+    fun selectAutoCandidate(candidate: ClaimCandidate) {
+        _state.update { it.copy(claim = it.claim.copy(selected = candidate, confirmOpen = false)) }
+    }
+
+    fun requestAutoClaimConfirm() {
+        if (_state.value.claim.selected == null) return
+        if (_state.value.claim.manualBusy) return
+        _state.update { it.copy(claim = it.claim.copy(confirmOpen = true)) }
+    }
+
+    fun cancelAutoClaimConfirm() {
+        if (_state.value.claim.manualBusy) return
+        _state.update { it.copy(claim = it.claim.copy(confirmOpen = false)) }
+    }
+
+    /** 大厅手动入口：重新拉一次全库候选并打开列表。 */
+    fun openAutoClaimList() {
+        if (_state.value.claim.manualBusy) return
+        _state.update {
+            it.copy(claim = it.claim.copy(autoOpen = true, confirmOpen = false, selected = null, manualError = null))
+        }
+        viewModelScope.launch {
+            try {
+                val candidates = repo.listLegacyCandidates()
+                _state.update {
+                    it.copy(
+                        claim = it.claim.copy(
+                            candidates = candidates,
+                            candidatesLoaded = true,
+                            manualError = if (candidates.isEmpty()) "没有找到可认领的旧身份：可能已经被认领。" else null
+                        )
+                    )
+                }
+            } catch (e: Throwable) {
+                _state.update { it.copy(claim = it.claim.copy(manualError = e.message ?: "查找失败")) }
+            }
+        }
+    }
+
+    /** 取消自动弹窗：本账号不再自动弹，但大厅入口仍可用。 */
+    fun dismissAutoClaim() {
+        if (_state.value.claim.manualBusy) return
+        val uid = session.uid
+        if (uid.isNotEmpty()) uiPrefs.edit().putBoolean("claim_auto_dismissed_$uid", true).apply()
+        _state.update { it.copy(claim = it.claim.copy(autoOpen = false, confirmOpen = false, selected = null)) }
+    }
+
+    /** 二级确认按钮：按房间 id 认领并把旧身份的内容合并到当前账号。 */
+    fun confirmAutoClaim() {
+        val claim = _state.value.claim
+        val candidate = claim.selected ?: return
+        if (claim.manualBusy) return
+        _state.update { it.copy(claim = it.claim.copy(manualBusy = true, manualError = null)) }
+        viewModelScope.launch {
+            try {
+                val result = repo.claimIdentityByRoom(candidate.roomId, candidate.oldUid, _state.value.nickname)
+                val uid = session.uid
+                if (uid.isNotEmpty()) uiPrefs.edit().putBoolean("claim_done_$uid", true).apply()
+                autoClaimChecked = true
+                _state.update { it.copy(claim = ClaimUiState()) }
+                toast("已认领《${result.roomTitle}》：${result.entries} 篇、${result.blocks} 个段落")
+                loadLobby()
+                _state.value.rooms.firstOrNull { it.id == result.roomId }?.let { openRoom(it) }
+            } catch (e: Throwable) {
+                _state.update {
+                    it.copy(
+                        claim = it.claim.copy(
+                            manualBusy = false,
+                            autoOpen = true,
+                            confirmOpen = false,
+                            manualError = e.message ?: "认领失败"
+                        )
+                    )
+                }
             }
         }
     }
