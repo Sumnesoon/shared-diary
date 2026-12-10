@@ -1,7 +1,11 @@
 package com.ShareDiary.ui
 
 internal const val RELEASES = "https://github.com/Sumnesoon/shared-diary/releases"
-internal data class VerifiedRelease(val name: String, val code: Int, val notes: String, val newer: Boolean)
+internal data class VerifiedRelease(
+    val name: String, val code: Int, val notes: String, val newer: Boolean,
+    /** false 表示 GitHub 暂时无法交叉校验（限流/断网），本次结果来自版本库。 */
+    val verified: Boolean = true
+)
 internal fun compareRelease(installed: String, code: Int, remote: String, remoteCode: Int): Boolean {
     fun parts(value: String) = value.removeSuffix("-debug").split(".").map { it.toInt().also { n -> require(n >= 0) } }
     val a = parts(installed)
@@ -33,6 +37,19 @@ internal fun verifyRelease(
         "Release mismatch: database=$name ($code), GitHub=$tag, expected asset=$asset"
     }
     return VerifiedRelease(name, code, gitNotes, compareRelease(installed, installedCode, name, code))
+}
+
+/**
+ * GitHub 暂时不可用时的降级结果：只信版本库，但仍校验版本号/构建号/页面地址，
+ * 下载地址仍由常量拼接，不会指向版本库里的任意链接。
+ */
+internal fun dbOnlyRelease(
+    name: String, code: Int, dbUrl: String, dbNotes: String, installed: String, installedCode: Int
+): VerifiedRelease {
+    require(code > 0 && Regex("""[0-9]+(\.[0-9]+){2}""").matches(name))
+    val page = "$RELEASES/tag/v$name"
+    check(dbUrl == page) { "Release database URL mismatch: $dbUrl" }
+    return VerifiedRelease(name, code, dbNotes, compareRelease(installed, installedCode, name, code), verified = false)
 }
 
 internal class ReleaseFailure(message: String, cause: Throwable? = null) : Exception(message, cause)

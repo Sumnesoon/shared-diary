@@ -26,8 +26,8 @@ android {
         applicationId = "com.ShareDiary"
         minSdk = 24
         targetSdk = 34
-        versionCode = 41
-        versionName = "2.9.12"
+        versionCode = 42
+        versionName = "2.9.13"
         resourceConfigurations += listOf("zh", "en")
     }
 

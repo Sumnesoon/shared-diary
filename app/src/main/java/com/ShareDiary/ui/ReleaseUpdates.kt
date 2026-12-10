@@ -32,7 +32,11 @@ internal class ReleaseUpdates(context: Context, private val scope: CoroutineScop
         private set
     var prompt by mutableStateOf(false)
     var about by mutableStateOf(false)
-    private var lastAuto = -60000L
+    /** 自动检查最多 6 小时一次；失败不重试，避免把 GitHub 的 60 次/小时配额打满。 */
+    private val autoIntervalMs = 6L * 60 * 60 * 1000
+
+    private fun etagKey(url: String) = "etag:$url"
+    private fun bodyKey(url: String) = "body:$url"
     fun enable(value: Boolean) {
         automatic = value
         if (!value) prompt = false
@@ -43,16 +47,33 @@ internal class ReleaseUpdates(context: Context, private val scope: CoroutineScop
 
     private fun read(url: String, db: Boolean, allowMissing: Boolean): String? {
         val source = if (db) "Supabase" else "GitHub"
-        val request = Request.Builder().url(url).header("User-Agent", "SharedDiary-Android/" + BuildConfig.VERSION_NAME)
-        if (db) request.header("apikey", Config.PUBLISHABLE_KEY)
-        else request.header("Accept", "application/vnd.github+json")
+        val builder = Request.Builder().url(url).header("User-Agent", "SharedDiary-Android/" + BuildConfig.VERSION_NAME)
+        if (db) {
+            builder.header("apikey", Config.PUBLISHABLE_KEY)
+        } else {
+            builder.header("Accept", "application/vnd.github+json")
+            // 条件请求：304 不计入 GitHub 配额，重复检查几乎零消耗。
+            prefs.getString(etagKey(url), "").orEmpty().takeIf { it.isNotBlank() }?.let {
+                builder.header("If-None-Match", it)
+            }
+        }
         try {
-            client.newCall(request.build()).execute().use { response ->
+            client.newCall(builder.build()).execute().use { response ->
                 Log.i("ReleaseUpdates", "$source HTTP ${response.code}")
+                if (!db && response.code == 304) {
+                    return prefs.getString(bodyKey(url), null)
+                        ?: throw ReleaseFailure("版本缓存已失效，请稍后重试。")
+                }
                 if (response.code == 404 && allowMissing) return null
                 if (!response.isSuccessful) throw ReleaseFailure(httpFailure(source, response.code,
                     response.header("X-RateLimit-Remaining") == "0" || response.header("Retry-After") != null))
-                return response.body?.string() ?: throw ReleaseFailure("版本数据异常，请稍后重试。")
+                val body = response.body?.string() ?: throw ReleaseFailure("版本数据异常，请稍后重试。")
+                if (!db) {
+                    response.header("ETag")?.takeIf { it.isNotBlank() }?.let { etag ->
+                        prefs.edit().putString(etagKey(url), etag).putString(bodyKey(url), body).apply()
+                    }
+                }
+                return body
             }
         } catch (e: IOException) {
             // Keep stack frames and transport type without logging request headers or response bodies.
@@ -78,7 +99,10 @@ internal class ReleaseUpdates(context: Context, private val scope: CoroutineScop
                 if (!result.newer) prompt = false
                 latest = result.name
                 lastSuccess = System.currentTimeMillis()
-                prefs.edit().putString("latest", latest).putLong("success", lastSuccess).remove("lastError").apply()
+                message = if (result.verified) "" else "GitHub 暂时无法校验，已按版本库信息显示最新版本。"
+                val editor = prefs.edit().putString("latest", latest).putLong("success", lastSuccess)
+                if (result.verified) editor.remove("lastError") else editor.putString("lastError", message)
+                editor.apply()
                 Result.success(result)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -99,13 +123,12 @@ internal class ReleaseUpdates(context: Context, private val scope: CoroutineScop
     }
 
     fun onDisconnected() {
-        if (!online()) lastAuto = -60000L
+        // 断网不再重置节流：重连后仍按「距上次检查满 6 小时」才自动检查。
     }
 
     suspend fun onConnected() {
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (!automatic || !online() || now - lastAuto < 60000) return
-        lastAuto = now
+        if (!automatic || !online()) return
+        if (System.currentTimeMillis() - lastCheck < autoIntervalMs) return
         try {
             val result = checkRelease()
             if (automatic && result.newer && prefs.getInt("prompted", 0) != result.code) {
