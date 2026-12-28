@@ -94,8 +94,9 @@ fun DiaryScreen(
     val isCreator = entry != null && entry.createdBy == state.myUid
 
     // 新手引导需要跨页跳转：教程请求打开/关闭阅读态时在这里响应
-    LaunchedEffect(tutorial?.readerRequest, state.currentEntryId) {
-        when (tutorial?.readerRequest) {
+    LaunchedEffect(tutorial?.visible, tutorial?.readerRequest, state.currentEntryId) {
+        if (tutorial?.visible != true) return@LaunchedEffect
+        when (tutorial.readerRequest) {
             true -> if (state.currentEntry != null) showReader = true
             false -> showReader = false
             null -> Unit
@@ -200,19 +201,14 @@ fun DiaryScreen(
         }
     }
 
-    val sheetDepth = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     CompositionLocalProvider(LocalReaderMotion provides motion) {
-    Box(Modifier.fillMaxSize().onGloballyPositioned { motion.origin = it.positionInRoot() }.background(Palette.Bg).graphicsLayer {
-        val scale = 1f - 0.08f * sheetDepth.floatValue
-        scaleX = scale
-        scaleY = scale
-    }) {
+    Box(Modifier.fillMaxSize().onGloballyPositioned { motion.origin = it.positionInRoot() }.background(Palette.Bg)) {
         if (!showReader || entry == null || slide.value < 1f) {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 translationX = -0.24f * size.width * slide.value
-                alpha = 1f - slide.value * 0.22f
             }) {
             EntryListPane(
+                backgroundProgress = { slide.value },
                 query = query,
                 changeQuery = { query = it },
                 listState = if (query.isBlank()) browseList else resultList,
@@ -282,7 +278,6 @@ fun DiaryScreen(
     }
 
     var appearance by remember { mutableStateOf(false) }
-    CompositionLocalProvider(LocalSheetDepth provides sheetDepth) {
     if (showMembers) {
             MembersSheet(vm, state, onClose = { showMembers = false })
     }
@@ -339,7 +334,6 @@ fun DiaryScreen(
                 vm.signOut()
             }
         )
-    }
     }
     if (showNickname) {
         NicknameDialog(vm) { showNickname = false }
@@ -466,6 +460,7 @@ private data class SelectionTarget(val block: Block, val start: Int, val end: In
 
 @Composable
 private fun EntryListPane(
+    backgroundProgress: () -> Float,
     query: String,
     changeQuery: (String) -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
@@ -506,6 +501,10 @@ private fun EntryListPane(
                 container = Color.Transparent
             )
         }
+        // The toolbar is outside both the route and list fade layers.
+        Column(Modifier.fillMaxSize().pageContentMotion().graphicsLayer {
+            alpha = 1f - backgroundProgress() * .22f
+        }) listBody@{
         val term = query.trim()
         DiarySearchField(query, changeQuery)
         val entries = remember(state.entries, term, index) {
@@ -571,10 +570,10 @@ private fun EntryListPane(
         if (entries.isEmpty()) {
             if (term.isNotEmpty()) {
                 if (index != null && !failed && !state.busy) EmptyState("没有找到匹配的日记或批注", icon = AppIcons.Search)
-                return@Column
+                return@listBody
             }
             EmptyState(if (state.busy) "正在读取……" else "这本日记还没有内容。", icon = AppIcons.Book)
-            return@Column
+            return@listBody
         }
 
         val groups = entries.groupBy { it.diaryDate }
@@ -602,6 +601,7 @@ private fun EntryListPane(
                 }
             }
             item { Spacer(Modifier.height(20.dp)) }
+        }
         }
     }
 }
@@ -921,14 +921,11 @@ private fun ReaderPane(
     }
 }
 
-/** 篇头信息卡：装饰圆点 + 设立者头像 + 日期/字数/补写标签。 */
+/** 篇头信息卡：标题、日期/字数、设立者及修改时间统一左对齐。 */
 @Composable
 private fun EntryHeaderCard(entry: Entry, total: Int, modifier: Modifier = Modifier) {
     PaperCard(modifier = modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            AvatarCircle(entry.createdName, 44.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.fillMaxWidth()) {
                 MovingEntryTitle(
                     entry = entry,
                     style = MaterialTheme.typography.titleLarge,
@@ -955,7 +952,6 @@ private fun EntryHeaderCard(entry: Entry, total: Int, modifier: Modifier = Modif
                     style = MaterialTheme.typography.labelSmall,
                     color = Palette.TextFaint
                 )
-            }
         }
     }
 }

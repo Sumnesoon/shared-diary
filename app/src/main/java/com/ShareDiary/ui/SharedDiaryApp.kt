@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -19,6 +21,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+
+// Content screens keep their opaque toolbar outside the route animation.
+internal val LocalPageContentMotion = staticCompositionLocalOf<Modifier> { Modifier }
+
+@Composable
+internal fun Modifier.pageContentMotion(): Modifier = this.then(LocalPageContentMotion.current)
 
 /**
  * 根界面。除登录这一屏用 WebView 承载网页版登录外，其余页面都是 Compose 直接绘制。
@@ -84,15 +92,20 @@ fun SharedDiaryApp(
                         } else pageMotion.snapTo(1f)
                     }
                 }
-                Box(Modifier.fillMaxSize().graphicsLayer {
+                val fixedToolbar = !updates.about && (state.screen is Screen.Lobby || state.screen is Screen.Diary)
+                val routeMotion = Modifier.graphicsLayer {
                     translationX = size.width * .13f * (1f - pageMotion.value) * direction
                     alpha = .65f + .35f * pageMotion.value
-                }) {
+                }
+                CompositionLocalProvider(LocalPageContentMotion provides
+                    if (fixedToolbar) routeMotion else Modifier) {
+                Box(Modifier.fillMaxSize().clipToBounds().then(if (fixedToolbar) Modifier else routeMotion)) {
                 if (updates.about) AboutScreen { updates.about = false } else when (val screen = state.screen) {
                     is Screen.Login -> LoginScreen(vm, state)
                     is Screen.Lobby -> LobbyScreen(vm, state)
                     is Screen.Diary -> DiaryScreen(vm, state, screen, pendingDate, onPendingConsumed)
                     is Screen.Settings -> SettingsScreen(vm, state)
+                }
                 }
                 }
                 state.currentRoom?.let { room ->

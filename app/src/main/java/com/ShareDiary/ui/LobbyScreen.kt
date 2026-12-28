@@ -57,7 +57,7 @@ fun LobbyScreen(vm: AppViewModel, state: UiState) {
             }
             TonalIconButton(AppIcons.Person, "账号与成员", { account = true }, tint = Color.White, container = Color.Transparent)
         }
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.fillMaxSize().pageContentMotion().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { Spacer(Modifier.height(2.dp)) }
             item {
                 PaperCard(Modifier.actionFeedback(true) { state.rooms.firstOrNull()?.let { vm.openRoom(it) } ?: run { showCreate = true } }) {

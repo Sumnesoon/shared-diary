@@ -197,7 +197,6 @@ fun BottomSheet(
     val reveal = remember { androidx.compose.animation.core.Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
     val reduced = PaperMotion.reducedMotion(LocalContext.current)
-    val depth = LocalSheetDepth.current
     fun requestClose() { closing = true }
     LaunchedEffect(closing, reduced) {
         val target = if (closing) 0f else 1f
@@ -205,13 +204,11 @@ fun BottomSheet(
         else reveal.animateTo(target, tween(if (closing) 190 else 280, easing = FastOutSlowInEasing))
         if (closing) onClose()
     }
-    DisposableEffect(depth) { onDispose { depth?.floatValue = 0f } }
     var drag by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var sheetHeight by remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var settle by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val scrimAlpha = reveal.value * (1f - drag)
-    androidx.compose.runtime.SideEffect { depth?.floatValue = if (reduced) 0f else scrimAlpha }
     BackHandler { requestClose() }
     val scrimColor = Palette.Scrim
     val window = LocalContext.current.findActivity()?.window

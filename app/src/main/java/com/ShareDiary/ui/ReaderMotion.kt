@@ -20,7 +20,6 @@ import com.ShareDiary.ui.theme.Palette
 import kotlin.math.roundToInt
 
 internal val LocalReaderMotion = staticCompositionLocalOf<ReaderMotion?> { null }
-internal val LocalSheetDepth = staticCompositionLocalOf<MutableFloatState?> { null }
 
 internal class ReaderMotion(val progress: Animatable<Float, AnimationVector1D>) {
     var entryId by mutableStateOf<Long?>(null)

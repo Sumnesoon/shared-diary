@@ -215,6 +215,7 @@ class TutorialController {
     val isLast: Boolean get() = stepIndex == TUTORIAL_STEPS.lastIndex
 
     fun start() {
+        readerRequest = null
         stepIndex = 0
         visible = true
     }
@@ -229,6 +230,7 @@ class TutorialController {
 
     fun finish() {
         visible = false
+        readerRequest = null
     }
 
     fun updateBounds(key: String, rect: Rect) {
