@@ -1,5 +1,6 @@
 package com.ShareDiary.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -49,8 +50,17 @@ internal fun Modifier.actionFeedback(enabled: Boolean, onClick: () -> Unit): Mod
     val pressed by source.collectIsPressedAsState()
     val focused by source.collectIsFocusedAsState()
     val shape = SquircleShape(8.dp)
-    return this
-        .then(if (pressed) Modifier.background(Palette.Accent.copy(alpha = .12f), shape) else Modifier)
+    val reduced = PaperMotion.reducedMotion(androidx.compose.ui.platform.LocalContext.current)
+    val scale = androidx.compose.animation.core.animateFloatAsState(
+        if (pressed && !reduced) 0.965f else 1f,
+        if (pressed) androidx.compose.animation.core.tween(95) else PaperMotion.Overdamped,
+        label = "pressScale"
+    )
+    val ink = androidx.compose.animation.core.animateFloatAsState(
+        if (pressed) .12f else 0f, androidx.compose.animation.core.tween(if (reduced) 0 else 130), label = "pressInk"
+    )
+    return this.graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+        .background(Palette.Accent.copy(alpha = ink.value), shape)
         .then(if (focused) Modifier.border(1.dp, Palette.Accent, shape) else Modifier)
         .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
 }

@@ -60,7 +60,7 @@ fun LobbyScreen(vm: AppViewModel, state: UiState) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { Spacer(Modifier.height(2.dp)) }
             item {
-                PaperCard(Modifier.clickable { state.rooms.firstOrNull()?.let { vm.openRoom(it) } ?: run { showCreate = true } }) {
+                PaperCard(Modifier.actionFeedback(true) { state.rooms.firstOrNull()?.let { vm.openRoom(it) } ?: run { showCreate = true } }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CoverImage(com.ShareDiary.R.drawable.paper_book, Modifier.width(52.dp).height(65.dp))
                         Spacer(Modifier.width(18.dp))
@@ -141,7 +141,7 @@ private fun ModuleActionCard(
     onClick: () -> Unit
 ) {
     PaperCard(
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = modifier.actionFeedback(true, onClick),
         pad = 14.dp
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -157,7 +157,7 @@ private fun ModuleActionCard(
 private fun RoomCard(room: Room, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val accent = if (room.isCreator) Palette.ModuleWrite else Palette.ModuleComment
     PaperCard(
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = modifier.actionFeedback(true, onClick),
         pad = 14.dp
     ) {
         Row(

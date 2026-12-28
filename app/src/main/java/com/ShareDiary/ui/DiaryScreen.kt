@@ -145,7 +145,7 @@ fun DiaryScreen(
     LaunchedEffect(query) { if (query.isNotBlank()) resultList.scrollToItem(0) }
     LaunchedEffect(showReader, reduced) {
         if (reduced) slide.snapTo(if (showReader) 1f else 0f)
-        else slide.animateTo(if (showReader) 1f else 0f, tween(260))
+        else slide.animateTo(if (showReader) 1f else 0f, tween(360, easing = PaperMotion.RevealEasing))
         dragging = false
         motion.gesture = false
     }
@@ -209,8 +209,8 @@ fun DiaryScreen(
     }) {
         if (!showReader || entry == null || slide.value < 1f) {
             Box(Modifier.fillMaxSize().graphicsLayer {
-                if (dragging) translationX = -0.3f * size.width * slide.value
-                alpha = 1f - slide.value * 0.3f
+                translationX = -0.24f * size.width * slide.value
+                alpha = 1f - slide.value * 0.22f
             }) {
             EntryListPane(
                 query = query,
@@ -236,9 +236,9 @@ fun DiaryScreen(
             }
         }
         if ((showReader || slide.value > 0f) && entry != null) {
-            Box(Modifier.fillMaxSize().graphicsLayer {
-                if (dragging) translationX = size.width * (1f - slide.value)
-                alpha = if (dragging) 1f else slide.value
+            Box(Modifier.fillMaxSize().onGloballyPositioned { motion.readerOrigin = it.positionInRoot() }.graphicsLayer {
+                translationX = size.width * (1f - slide.value)
+                alpha = 1f
             }) {
             ReaderPane(
                 state = state,
@@ -281,15 +281,14 @@ fun DiaryScreen(
         ConflictDialog(vm, latest) { vm.cancelConflict() }
     }
 
+    var appearance by remember { mutableStateOf(false) }
+    CompositionLocalProvider(LocalSheetDepth provides sheetDepth) {
     if (showMembers) {
-        CompositionLocalProvider(LocalSheetDepth provides sheetDepth) {
             MembersSheet(vm, state, onClose = { showMembers = false })
-        }
     }
     if (showHistory) {
         HistorySheet(vm, state, onClose = { showHistory = false })
     }
-    var appearance by remember { mutableStateOf(false) }
     if (appearance) AppDialog("外观模式", { appearance = false }) {
         listOf(ThemeMode.System to "跟随系统", ThemeMode.Light to "浅色", ThemeMode.Dark to "深色").forEach { (mode, label) ->
             SettingRow(label, if (mode == state.themeMode) "已选择" else "", { vm.setThemeMode(mode); appearance = false })
@@ -340,6 +339,7 @@ fun DiaryScreen(
                 vm.signOut()
             }
         )
+    }
     }
     if (showNickname) {
         NicknameDialog(vm) { showNickname = false }
@@ -526,7 +526,7 @@ private fun EntryListPane(
                 .background(Palette.Surface)
                 .border(1.dp, Palette.Border.copy(alpha = 0.72f), SquircleShape(Dimens.RadiusCard.dp))
                 .tutorialTarget("diary.new_today")
-                .clickable { onNewToday() }
+                .actionFeedback(true) { onNewToday() }
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
@@ -619,6 +619,9 @@ private fun DateGroupCard(
     onBackfill: () -> Unit
 ) {
     val shape = SquircleShape(Dimens.RadiusCard.dp)
+    val headerColor by androidx.compose.animation.animateColorAsState(
+        if (expanded) Palette.PrimarySoft else Palette.Surface, tween(220), label = "dateColor")
+    val arrow by animateFloatAsState(if (expanded) 180f else 0f, tween(260, easing = PaperMotion.RevealEasing), label = "dateArrow")
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -650,8 +653,8 @@ private fun DateGroupCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(if (expanded) Palette.PrimarySoft else Palette.Surface)
-                .clickable(enabled = !searching, onClick = onToggle)
+                .background(headerColor)
+                .actionFeedback(!searching, onToggle)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -669,10 +672,10 @@ private fun DateGroupCard(
             
             Spacer(Modifier.width(8.dp))
             if (!searching) Icon(
-                if (expanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
+                AppIcons.ChevronDown,
                 contentDescription = if (expanded) "收起" else "展开",
                 tint = Palette.TextMuted,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = arrow }
             )
         }
         Collapse(visible = expanded) {
@@ -706,7 +709,7 @@ private fun EntryRow(entry: Entry, selected: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .background(if (selected) Palette.Surface else Color.Transparent)
-            .clickable { motion?.select(entry.id, titlePosition); onClick() }
+            .actionFeedback(true) { motion?.select(entry.id, titlePosition); onClick() }
             .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

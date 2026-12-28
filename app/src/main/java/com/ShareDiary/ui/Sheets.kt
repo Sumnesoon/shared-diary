@@ -1,6 +1,8 @@
 package com.ShareDiary.ui
 
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -204,7 +206,11 @@ fun BottomSheet(
         if (closing) onClose()
     }
     DisposableEffect(depth) { onDispose { depth?.floatValue = 0f } }
-    val scrimAlpha = reveal.value
+    var drag by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var sheetHeight by remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var settle by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val scrimAlpha = reveal.value * (1f - drag)
     androidx.compose.runtime.SideEffect { depth?.floatValue = if (reduced) 0f else scrimAlpha }
     BackHandler { requestClose() }
     val scrimColor = Palette.Scrim
@@ -236,8 +242,8 @@ fun BottomSheet(
                 .background(scrimColor.copy(alpha = scrimColor.alpha * scrimAlpha))
                 .clickable(interactionSource = scrimInteraction, indication = null) { requestClose() }
         )
-        Box(Modifier.align(Alignment.BottomCenter).graphicsLayer {
-            translationY = size.height * (1f - reveal.value)
+        Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { sheetHeight = it.height.toFloat().coerceAtLeast(1f) }.graphicsLayer {
+            translationY = size.height * (1f - scrimAlpha)
         }) {
         Column(
             modifier = Modifier
@@ -253,11 +259,21 @@ fun BottomSheet(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .pointerInput(Unit) {
-                        var travel = 0f
+                        fun restore() {
+                            settle = scope.launch {
+                                androidx.compose.animation.core.animate(drag, 0f, animationSpec = PaperMotion.Overdamped) { value, _ ->
+                                    drag = value.coerceIn(0f, 1f)
+                                }
+                            }
+                        }
                         detectVerticalDragGestures(
-                            onDragStart = { travel = 0f },
-                            onDragEnd = { if (travel > 38.dp.toPx()) requestClose() }
-                        ) { change, delta -> change.consume(); travel += delta }
+                            onDragStart = { settle?.cancel() },
+                            onDragCancel = { restore() },
+                            onDragEnd = { if (drag > .19f) requestClose() else restore() }
+                        ) { change, delta ->
+                            change.consume()
+                            if (!closing) drag = (drag + delta / sheetHeight).coerceIn(0f, 1f)
+                        }
                     }
                     .padding(horizontal = 36.dp, vertical = 10.dp)
                     .size(width = 36.dp, height = 4.dp)

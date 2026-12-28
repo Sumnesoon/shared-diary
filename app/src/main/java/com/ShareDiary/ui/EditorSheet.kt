@@ -1,6 +1,10 @@
 package com.ShareDiary.ui
 
 import android.app.DatePickerDialog
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
@@ -76,8 +80,17 @@ data class EditorRequest(
 @Composable
 fun EditorSheet(vm: AppViewModel, request: EditorRequest, onClose: () -> Unit) {
     val context = LocalContext.current
-    // 返回键关闭编辑器（不保存），不会退出 App
-    BackHandler { onClose() }
+    val reduced = PaperMotion.reducedMotion(context)
+    val reveal = remember { Animatable(if (reduced) 1f else 0f) }
+    var closing by remember { mutableStateOf(false) }
+    fun dismiss() { closing = true }
+    LaunchedEffect(closing) {
+        val target = if (closing) 0f else 1f
+        if (reduced) reveal.snapTo(target)
+        else reveal.animateTo(target, tween(if (closing) 230 else 340, easing = PaperMotion.RevealEasing))
+        if (closing) onClose()
+    }
+    BackHandler { dismiss() }
     var title by remember { mutableStateOf(if (request.isEntryLevel) request.entryTitle else "") }
     var date by remember { mutableStateOf(request.date) }
     var value by remember {
@@ -124,12 +137,12 @@ fun EditorSheet(vm: AppViewModel, request: EditorRequest, onClose: () -> Unit) {
                     content = value.text,
                     marks = marks,
                     isBackfill = request.mode == EditorMode.Backfill
-                ) { onClose() }
+                ) { dismiss() }
             }
-            EditorMode.Append -> vm.appendBlock(value.text, marks) { onClose() }
+            EditorMode.Append -> vm.appendBlock(value.text, marks) { dismiss() }
             EditorMode.Edit -> {
                 val block = request.block ?: return
-                vm.updateBlock(block.id, block.version, value.text, marks) { onClose() }
+                vm.updateBlock(block.id, block.version, value.text, marks) { dismiss() }
             }
         }
     }
@@ -139,7 +152,7 @@ fun EditorSheet(vm: AppViewModel, request: EditorRequest, onClose: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Palette.Scrim)
+            .background(Palette.Scrim.copy(alpha = Palette.Scrim.alpha * reveal.value))
             .clickable(interactionSource = interaction, indication = null) { },
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -147,6 +160,7 @@ fun EditorSheet(vm: AppViewModel, request: EditorRequest, onClose: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.97f)
+                .graphicsLayer { translationY = size.height * (1f - reveal.value) }
                 .background(Palette.Surface, SquircleShape(22.dp))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
                 .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -176,7 +190,7 @@ fun EditorSheet(vm: AppViewModel, request: EditorRequest, onClose: () -> Unit) {
                 TonalIconButton(
                     icon = AppIcons.Close,
                     contentDescription = "取消",
-                    onClick = onClose,
+                    onClick = { dismiss() },
                     buttonSize = 36.dp,
                     iconSize = 18.dp,
                     tint = Palette.TextMuted,
@@ -311,7 +325,7 @@ fun EditorSheet(vm: AppViewModel, request: EditorRequest, onClose: () -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 FilledButton("删除", {
                     confirmDelete = false
-                    vm.deleteBlock(request.block.id, request.block.version) { onClose() }
+                    vm.deleteBlock(request.block.id, request.block.version) { dismiss() }
                 }, icon = AppIcons.Delete, container = Palette.DangerSoft, contentColor = Palette.Danger)
             }
         }

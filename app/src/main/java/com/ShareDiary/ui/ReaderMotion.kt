@@ -26,6 +26,7 @@ internal class ReaderMotion(val progress: Animatable<Float, AnimationVector1D>) 
     var entryId by mutableStateOf<Long?>(null)
     var source by mutableStateOf(Offset.Zero)
     var destination by mutableStateOf<Offset?>(null)
+    var readerOrigin by mutableStateOf(Offset.Zero)
     var origin by mutableStateOf(Offset.Zero)
     var gesture by mutableStateOf(false)
     fun select(id: Long, position: Offset) {
@@ -41,7 +42,7 @@ internal class ReaderMotion(val progress: Animatable<Float, AnimationVector1D>) 
 internal fun MovingEntryTitle(entry: Entry, style: TextStyle, color: Color, maxLines: Int, overflow: TextOverflow) {
     val motion = LocalReaderMotion.current
     Text(entry.title, Modifier.onGloballyPositioned {
-        if (motion?.entryId == entry.id) motion.destination = it.positionInRoot()
+        if (motion?.entryId == entry.id) motion.destination = it.positionInRoot() - motion.readerOrigin + motion.origin
     }.graphicsLayer { alpha = if (motion?.moving(entry.id) == true) 0f else 1f },
         color = color, style = style, maxLines = maxLines, overflow = overflow)
 }

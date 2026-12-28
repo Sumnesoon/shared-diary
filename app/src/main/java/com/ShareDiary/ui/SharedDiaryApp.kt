@@ -1,5 +1,8 @@
 package com.ShareDiary.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -62,11 +65,35 @@ fun SharedDiaryApp(
     PaperBackdrop(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalTutorial provides tutorial, LocalUpdates provides updates) {
             Box(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
+                val route = if (updates.about) "about" else when (val screen = state.screen) {
+                    is Screen.Login -> "login"
+                    is Screen.Lobby -> "lobby"
+                    is Screen.Diary -> "diary/${screen.room.id}"
+                    is Screen.Settings -> "settings"
+                }
+                val pageMotion = remember { Animatable(1f) }
+                var previousRoute by remember { mutableStateOf(route) }
+                var direction by remember { mutableStateOf(1f) }
+                LaunchedEffect(route) {
+                    if (previousRoute != route) {
+                        direction = if (route == "lobby" || previousRoute == "settings" || previousRoute == "about") -1f else 1f
+                        previousRoute = route
+                        if (!PaperMotion.reducedMotion(ctx)) {
+                            pageMotion.snapTo(0f)
+                            pageMotion.animateTo(1f, tween(340, easing = PaperMotion.RevealEasing))
+                        } else pageMotion.snapTo(1f)
+                    }
+                }
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    translationX = size.width * .13f * (1f - pageMotion.value) * direction
+                    alpha = .65f + .35f * pageMotion.value
+                }) {
                 if (updates.about) AboutScreen { updates.about = false } else when (val screen = state.screen) {
                     is Screen.Login -> LoginScreen(vm, state)
                     is Screen.Lobby -> LobbyScreen(vm, state)
                     is Screen.Diary -> DiaryScreen(vm, state, screen, pendingDate, onPendingConsumed)
                     is Screen.Settings -> SettingsScreen(vm, state)
+                }
                 }
                 state.currentRoom?.let { room ->
                     androidx.compose.runtime.key(state.myUid, room.id) {
