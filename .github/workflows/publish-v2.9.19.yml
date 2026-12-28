@@ -1,0 +1,36 @@
+name: Publish verified Android v2.9.19
+on:
+  push:
+    branches:
+      - publish-v2.9.19
+permissions:
+  contents: write
+  actions: write
+jobs:
+  publish:
+    if: github.repository == 'Sumnesoon/shared-diary' && github.ref == 'refs/heads/publish-v2.9.19'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reassemble and verify the accepted APK
+        run: |
+          set -euo pipefail
+          cat release-staging/v2.9.19/part* > shared-diary-2.9.19-48.apk
+          test "$(wc -c < shared-diary-2.9.19-48.apk)" -eq 7232285
+          echo '36ded14a22b6a3e0e38e8df4509b437ff07438b2eb19b9781fb11b4b45408d2e  shared-diary-2.9.19-48.apk' | sha256sum -c -
+          sdk=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$sdk/apksigner" verify --print-certs shared-diary-2.9.19-48.apk | grep -F 'bc0a90ead65bf241e6bd26ca321ec4ca64aa5d646617f7e01bae4096be5ad1fa'
+          "$sdk/aapt" dump badging shared-diary-2.9.19-48.apk | grep -F "package: name='com.ShareDiary' versionCode='48' versionName='2.9.19'"
+      - name: Create draft, upload APK, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v2.9.19 shared-diary-2.9.19-48.apk --repo Sumnesoon/shared-diary --target 11be6cd2b3121287fa9581dd4c347a47da3a077f --title '共享日记 2.9.19（48）' --notes-file release-staging/v2.9.19/notes.md --draft
+          gh release edit v2.9.19 --repo Sumnesoon/shared-diary --draft=false --latest
+      - name: Dispatch the existing release metadata workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release-metadata.yml --repo Sumnesoon/shared-diary --ref main
