@@ -1,6 +1,7 @@
 package com.ShareDiary.ui
 
 import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.graphicsLayer
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -191,29 +192,22 @@ fun BottomSheet(
     val accent = LocalSheetAccent.current ?: SheetAccent(Palette.Primary, AppIcons.Book)
     val scrimInteraction = remember { MutableInteractionSource() }
 
-    // 进入：从底部快速滑出，然后减速停住；退出：快速滑到屏幕底端，动画结束后再通知父级移除。
-    val state = remember { MutableTransitionState(false) }
+    val reveal = remember { androidx.compose.animation.core.Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { state.targetState = true }
-
-    fun requestClose() {
-        if (closing) return
-        closing = true
-        state.targetState = false
+    val reduced = PaperMotion.reducedMotion(LocalContext.current)
+    val depth = LocalSheetDepth.current
+    fun requestClose() { closing = true }
+    LaunchedEffect(closing, reduced) {
+        val target = if (closing) 0f else 1f
+        if (reduced) reveal.snapTo(target)
+        else reveal.animateTo(target, tween(if (closing) 190 else 280, easing = FastOutSlowInEasing))
+        if (closing) onClose()
     }
-
-    LaunchedEffect(state.isIdle, state.currentState, closing) {
-        if (closing && state.isIdle && !state.currentState) onClose()
-    }
-
-    // 返回键先关抽屉，而不是退出 App
+    DisposableEffect(depth) { onDispose { depth?.floatValue = 0f } }
+    val scrimAlpha = reveal.value
+    androidx.compose.runtime.SideEffect { depth?.floatValue = if (reduced) 0f else scrimAlpha }
     BackHandler { requestClose() }
     val scrimColor = Palette.Scrim
-    val scrimAlpha by animateFloatAsState(
-        targetValue = if (state.targetState) 1f else 0f,
-        animationSpec = tween(180),
-        label = "sheetScrim"
-    )
     val window = LocalContext.current.findActivity()?.window
     val sheetSurface = Palette.Surface
     if (window != null) {
@@ -242,18 +236,9 @@ fun BottomSheet(
                 .background(scrimColor.copy(alpha = scrimColor.alpha * scrimAlpha))
                 .clickable(interactionSource = scrimInteraction, indication = null) { requestClose() }
         )
-        AnimatedVisibility(
-            visibleState = state,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(
-                animationSpec = tween(280, easing = FastOutSlowInEasing),
-                initialOffsetY = { it }
-            ),
-            exit = slideOutVertically(
-                animationSpec = tween(200, easing = FastOutLinearInEasing),
-                targetOffsetY = { it }
-            )
-        ) {
+        Box(Modifier.align(Alignment.BottomCenter).graphicsLayer {
+            translationY = size.height * (1f - reveal.value)
+        }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -615,13 +600,20 @@ fun MembersSheet(vm: AppViewModel, state: UiState, onClose: () -> Unit) {
         }
         Spacer(Modifier.height(6.dp))
         
+        val quietMotion = PaperMotion.reducedMotion(LocalContext.current)
         sorted.forEachIndexed { index, member ->
+            androidx.compose.runtime.key(member.ownerId) {
+            val rowAlpha = remember { androidx.compose.animation.core.Animatable(if (quietMotion) 1f else 0f) }
+            LaunchedEffect(quietMotion) {
+                if (quietMotion) rowAlpha.snapTo(1f)
+                else rowAlpha.animateTo(1f, tween(150, delayMillis = 140 + minOf(index, 5) * 60))
+            }
             if (index > 0) Divider()
             val online = member.ownerId in state.onlineOwners
             val chars = state.wordStats[member.ownerId] ?: 0
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxWidth().graphicsLayer { alpha = rowAlpha.value }
                     .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -667,7 +659,8 @@ fun MembersSheet(vm: AppViewModel, state: UiState, onClose: () -> Unit) {
                     )
                 }
                 Spacer(Modifier.width(6.dp))
-                Tag("$chars 字", color = Palette.ModuleMember)
+                Text("$chars 字", modifier = Modifier.widthIn(min = 48.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    color = Palette.ModuleMember, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
                 if (room.isCreator && member.ownerId != state.myUid) {
                     Spacer(Modifier.width(6.dp))
                     TonalIconButton(
@@ -683,6 +676,7 @@ fun MembersSheet(vm: AppViewModel, state: UiState, onClose: () -> Unit) {
             }
             Spacer(Modifier.height(6.dp))
         }
+            }
         if (state.members.isEmpty()) {
             EmptyState("正在读取成员……")
         }

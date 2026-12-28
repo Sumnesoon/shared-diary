@@ -281,24 +281,47 @@ class Repo(private val api: CloudApi, private val session: SessionStore) {
     // ---------------- 日记篇 ----------------
 
     suspend fun listEntries(roomId: Long): List<Entry> {
-        val json = api.select("/entries?select=*&room_id=eq.$roomId&order=diary_date.desc,updated_at.desc")
-        val arr = JSONArray(json)
-        return (0 until arr.length()).map { parseEntry(arr.getJSONObject(it)) }
+        return pagedEntries(roomId, "diary_date.desc,updated_at.desc,id.asc")
     }
 
     /** 导出用：分页取全，避免服务端默认行数截断。 */
-    suspend fun listAllEntries(roomId: Long): List<Entry> {
+    suspend fun listAllEntries(roomId: Long): List<Entry> = pagedEntries(roomId, "diary_date.desc,id.asc")
+
+    private suspend fun pagedEntries(roomId: Long, order: String): List<Entry> {
         val out = ArrayList<Entry>()
         var offset = 0
         val page = 500
         while (true) {
-            val json = api.select("/entries?select=*&room_id=eq.$roomId&order=diary_date.desc,id.asc&limit=$page&offset=$offset")
+            val json = api.select("/entries?select=*&room_id=eq.$roomId&order=$order&limit=$page&offset=$offset")
             val arr = JSONArray(json)
             for (i in 0 until arr.length()) out.add(parseEntry(arr.getJSONObject(i)))
             if (arr.length() < page) break
             offset += page
         }
         return out
+    }
+
+    /** Fetch searchable fields with the same room membership policies as the reader. */
+    suspend fun roomSearchText(roomId: Long): Map<Long, List<String>> {
+        val result = mutableMapOf<Long, MutableList<String>>()
+        suspend fun collect(table: String, fields: List<String>) {
+            var after = 0L
+            while (true) {
+                val columns = (listOf("id", "entry_id") + fields).joinToString(",")
+                val rows = JSONArray(api.select("/$table?select=$columns&room_id=eq.$roomId&id=gt.$after&order=id.asc&limit=500"))
+                if (rows.length() == 0) return
+                for (i in 0 until rows.length()) {
+                    val row = rows.getJSONObject(i)
+                    val values = result.getOrPut(row.getLong("entry_id")) { mutableListOf() }
+                    fields.map { row.str(it) }.filter { it.isNotBlank() }.forEach { values.add(it) }
+                    after = row.getLong("id")
+                }
+                if (rows.length() < 500) return
+            }
+        }
+        collect("blocks", listOf("content"))
+        collect("annotations", listOf("quote", "content"))
+        return result
     }
 
     suspend fun listAllBlocks(roomId: Long): List<Block> {

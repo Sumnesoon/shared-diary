@@ -1,6 +1,15 @@
 package com.ShareDiary.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.runtime.CompositionLocalProvider
+import kotlinx.coroutines.CancellationException
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -66,7 +75,7 @@ fun DiaryScreen(
     pendingDate: String?,
     onPendingConsumed: () -> Unit
 ) {
-    var showReader by remember { mutableStateOf(false) }
+    var showReader by rememberSaveable(screen.room.id) { mutableStateOf(false) }
     var editor by remember { mutableStateOf<EditorRequest?>(null) }
     var showMembers by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
@@ -99,8 +108,64 @@ fun DiaryScreen(
         showMore || showRename || showDeleteEntry || showDeleteRoomFirst || showDeleteRoomFinal ||
         showNickname || state.conflict != null ||
         pendingComment != null || pendingEmoji != null
-    BackHandler(enabled = !overlayOpen) {
-        if (showReader) showReader = false else vm.openLobby()
+    LaunchedEffect(entry, state.busy) { if (entry == null && !state.busy) showReader = false }
+    val reduced = PaperMotion.reducedMotion(context)
+    val focus = LocalFocusManager.current
+    val slide = remember(screen.room.id) { Animatable(if (showReader) 1f else 0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val motion = remember(screen.room.id) { ReaderMotion(slide) }
+    var query by rememberSaveable(screen.room.id) { mutableStateOf("") }
+    val roomId = screen.room.id
+    val term = query.trim()
+    var index by remember(roomId) { mutableStateOf<Map<Long, List<String>>?>(null) }
+    var failed by remember(roomId) { mutableStateOf(false) }
+    var retry by remember { mutableStateOf(0) }
+    LaunchedEffect(roomId, term.isNotEmpty(), !showReader, retry) {
+        if (term.isEmpty()) {
+            index = null
+            failed = false
+            return@LaunchedEffect
+        }
+        if (showReader) return@LaunchedEffect
+        while (true) {
+            failed = false
+            try {
+                index = vm.roomSearchText(roomId)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                failed = true
+                break
+            }
+            delay(20_000)
+        }
+    }
+    val browseList = rememberLazyListState()
+    val resultList = rememberLazyListState()
+    LaunchedEffect(query) { if (query.isNotBlank()) resultList.scrollToItem(0) }
+    LaunchedEffect(showReader, reduced) {
+        if (reduced) slide.snapTo(if (showReader) 1f else 0f)
+        else slide.animateTo(if (showReader) 1f else 0f, tween(260))
+        dragging = false
+        motion.gesture = false
+    }
+    BackHandler(enabled = !overlayOpen && !showReader) {
+        if (query.isNotEmpty()) { query = ""; focus.clearFocus() } else vm.openLobby()
+    }
+    PredictiveBackHandler(enabled = !overlayOpen && showReader) { events ->
+        dragging = true
+        motion.gesture = true
+        try {
+            events.collect { if (!reduced) slide.snapTo(1f - it.progress) }
+            showReader = false
+        } catch (cancel: CancellationException) {
+            if (showReader) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { slide.animateTo(1f, tween(150)) }
+            }
+            dragging = false
+            motion.gesture = false
+            throw cancel
+        }
     }
 
     // 从通知点进来：定位到那一天；找不到就停在列表
@@ -135,8 +200,46 @@ fun DiaryScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (showReader && entry != null) {
+    val sheetDepth = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    CompositionLocalProvider(LocalReaderMotion provides motion) {
+    Box(Modifier.fillMaxSize().onGloballyPositioned { motion.origin = it.positionInRoot() }.background(Palette.Bg).graphicsLayer {
+        val scale = 1f - 0.08f * sheetDepth.floatValue
+        scaleX = scale
+        scaleY = scale
+    }) {
+        if (!showReader || entry == null || slide.value < 1f) {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                if (dragging) translationX = -0.3f * size.width * slide.value
+                alpha = 1f - slide.value * 0.3f
+            }) {
+            EntryListPane(
+                query = query,
+                changeQuery = { query = it },
+                listState = if (query.isBlank()) browseList else resultList,
+                index = index,
+                failed = failed,
+                retrySearch = { retry++ },
+                vm = vm,
+                state = state,
+                roomTitle = screen.room.title,
+                onOpenEntry = { id ->
+                    focus.clearFocus()
+                    vm.openEntry(id)
+                    showReader = true
+                },
+                onNewToday = { editor = EditorRequest(EditorMode.New) },
+                onBackfill = { date -> editor = EditorRequest(EditorMode.Backfill, date = date) },
+                onBack = { vm.openLobby() },
+                onOpenMembers = { showMembers = true },
+                onOpenMore = { showMore = true }
+            )
+            }
+        }
+        if ((showReader || slide.value > 0f) && entry != null) {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                if (dragging) translationX = size.width * (1f - slide.value)
+                alpha = if (dragging) 1f else slide.value
+            }) {
             ReaderPane(
                 state = state,
                 entry = entry,
@@ -162,22 +265,10 @@ fun DiaryScreen(
                 onDeleteComment = vm::deleteEntryComment,
                 onAddReply = { rootId, name, text -> vm.addReply(rootId, name, text) {} }
             )
-        } else {
-            EntryListPane(
-                vm = vm,
-                state = state,
-                roomTitle = screen.room.title,
-                onOpenEntry = { id ->
-                    vm.openEntry(id)
-                    showReader = true
-                },
-                onNewToday = { editor = EditorRequest(EditorMode.New) },
-                onBackfill = { date -> editor = EditorRequest(EditorMode.Backfill, date = date) },
-                onBack = { vm.openLobby() },
-                onOpenMembers = { showMembers = true },
-                onOpenMore = { showMore = true }
-            )
+            }
         }
+        TitleFlight(motion, entry)
+    }
     }
 
     // ---------------- 浮层：编辑器 / 各种抽屉与弹窗 ----------------
@@ -191,7 +282,9 @@ fun DiaryScreen(
     }
 
     if (showMembers) {
-        MembersSheet(vm, state, onClose = { showMembers = false })
+        CompositionLocalProvider(LocalSheetDepth provides sheetDepth) {
+            MembersSheet(vm, state, onClose = { showMembers = false })
+        }
     }
     if (showHistory) {
         HistorySheet(vm, state, onClose = { showHistory = false })
@@ -373,6 +466,12 @@ private data class SelectionTarget(val block: Block, val start: Int, val end: In
 
 @Composable
 private fun EntryListPane(
+    query: String,
+    changeQuery: (String) -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    index: Map<Long, List<String>>?,
+    failed: Boolean,
+    retrySearch: () -> Unit,
     vm: AppViewModel,
     state: UiState,
     roomTitle: String,
@@ -407,10 +506,19 @@ private fun EntryListPane(
                 container = Color.Transparent
             )
         }
-        Divider()
+        val term = query.trim()
+        DiarySearchField(query, changeQuery)
+        val entries = remember(state.entries, term, index) {
+            filterDiaryEntries(state.entries, term, index.orEmpty())
+        }
+        if (term.isNotEmpty() && failed) {
+            TextAction("正文与批注搜索未能刷新，点此重试", onClick = retrySearch)
+        } else if (term.isNotEmpty() && index == null) {
+            Hint("正在查找正文和批注…")
+        }
 
         // 写今天：纯纸面主卡
-        Box(
+        if (term.isEmpty()) Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -460,13 +568,18 @@ private fun EntryListPane(
             }
         }
 
-        if (state.entries.isEmpty()) {
+        if (entries.isEmpty()) {
+            if (term.isNotEmpty()) {
+                if (index != null && !failed && !state.busy) EmptyState("没有找到匹配的日记或批注", icon = AppIcons.Search)
+                return@Column
+            }
             EmptyState(if (state.busy) "正在读取……" else "这本日记还没有内容。", icon = AppIcons.Book)
             return@Column
         }
 
-        val groups = state.entries.groupBy { it.diaryDate }
+        val groups = entries.groupBy { it.diaryDate }
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -478,7 +591,8 @@ private fun EntryListPane(
                     DateGroupCard(
                         date = date,
                         entries = list,
-                        expanded = date in state.expandedDates,
+                        expanded = term.isNotEmpty() || date in state.expandedDates,
+                        searching = term.isNotEmpty(),
                         currentEntryId = state.currentEntryId,
                         isFirst = index == 0,
                         onToggle = { vm.toggleDate(date) },
@@ -497,6 +611,7 @@ private fun DateGroupCard(
     date: String,
     entries: List<Entry>,
     expanded: Boolean,
+    searching: Boolean,
     currentEntryId: Long?,
     isFirst: Boolean,
     onToggle: () -> Unit,
@@ -536,7 +651,7 @@ private fun DateGroupCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(if (expanded) Palette.PrimarySoft else Palette.Surface)
-                .clickable(onClick = onToggle)
+                .clickable(enabled = !searching, onClick = onToggle)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -553,7 +668,7 @@ private fun DateGroupCard(
             }
             
             Spacer(Modifier.width(8.dp))
-            Icon(
+            if (!searching) Icon(
                 if (expanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
                 contentDescription = if (expanded) "收起" else "展开",
                 tint = Palette.TextMuted,
@@ -562,13 +677,11 @@ private fun DateGroupCard(
         }
         Collapse(visible = expanded) {
             Column {
-                Divider()
                 entries.forEachIndexed { index, entry ->
                     EntryRow(entry, entry.id == currentEntryId) { onOpenEntry(entry.id) }
                     if (index != entries.lastIndex) Divider()
                 }
-                Divider()
-                Row(
+                if (!searching) Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (isFirst) Modifier.tutorialTarget("diary.backfill") else Modifier)
@@ -587,11 +700,13 @@ private fun DateGroupCard(
 
 @Composable
 private fun EntryRow(entry: Entry, selected: Boolean, onClick: () -> Unit) {
+    val motion = LocalReaderMotion.current
+    var titlePosition by remember(entry.id) { mutableStateOf(Offset.Zero) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(if (selected) Palette.Surface else Color.Transparent)
-            .clickable(onClick = onClick)
+            .clickable { motion?.select(entry.id, titlePosition); onClick() }
             .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -611,7 +726,7 @@ private fun EntryRow(entry: Entry, selected: Boolean, onClick: () -> Unit) {
                     color = Palette.Text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).onGloballyPositioned { titlePosition = it.positionInRoot() }.graphicsLayer { alpha = if (motion?.moving(entry.id) == true) 0f else 1f }
                 )
                 if (entry.isBackfill) {
                     Spacer(Modifier.width(6.dp))
@@ -720,10 +835,6 @@ private fun ReaderPane(
         }
         Divider()
 
-        if (state.blocks.isEmpty()) {
-            EmptyState("这篇还没有正文。", icon = AppIcons.Book)
-            return@Column
-        }
 
         LazyColumn(
             state = listState,
@@ -815,8 +926,8 @@ private fun EntryHeaderCard(entry: Entry, total: Int, modifier: Modifier = Modif
             AvatarCircle(entry.createdName, 44.dp)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                StreamText(
-                    text = entry.title,
+                MovingEntryTitle(
+                    entry = entry,
                     style = MaterialTheme.typography.titleLarge,
                     color = Palette.Text,
                     maxLines = 2,

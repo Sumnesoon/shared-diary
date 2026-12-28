@@ -831,6 +831,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val keep = _state.value.currentEntryId?.takeIf { id -> entries.any { it.id == id } }
             val target = keep ?: entries.firstOrNull()?.id
             _state.update {
+                if (it.currentRoom?.id != room.id) return@update it
                 it.copy(
                     busy = false,
                     entries = entries,
@@ -870,6 +871,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val members = repo.listMembers(room.id)
                 val stats = repo.roomWordStats(room.id, LogicalDate.of())
                 _state.update {
+                    if (it.currentRoom?.id != room.id) return@update it
                     it.copy(
                         entries = entries,
                         members = members,
@@ -981,6 +983,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- 阅读 ----------------
 
+    internal suspend fun roomSearchText(roomId: Long) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        repo.roomSearchText(roomId)
+    }
+
     fun openEntry(entryId: Long) {
         if (_state.value.currentEntryId == entryId && _state.value.blocks.isNotEmpty()) {
             _state.update { it.copy(history = emptyList()) }
@@ -1009,6 +1015,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .filter { -it.blockId in commentIds }
                 .groupBy({ -it.blockId }, { it.toCommentReply() })
             _state.update {
+                if (it.currentEntryId != entryId) return@update it
                 it.copy(
                     blocks = blocks,
                     annotations = blockAnnotations,
@@ -1044,6 +1051,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     .filter { -it.blockId in commentIds }
                     .groupBy({ -it.blockId }, { it.toCommentReply() })
                 _state.update { state ->
+                    if (state.currentEntryId != entryId) return@update state
                     state.copy(
                         blocks = blocks,
                         annotations = blockAnnotations,

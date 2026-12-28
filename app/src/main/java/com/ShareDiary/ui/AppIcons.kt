@@ -16,6 +16,7 @@ private fun outline(name: String, path: String): ImageVector =
     }.build()
 
 object AppIcons {
+    val Search = outline("Search", "M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0zM15 15l6 6")
     val Back = outline("Back", "M20 12H4m7-7-7 7 7 7")
     val Notebook = outline("Notebook", "M6 3h12a1 1 0 0 1 1 1v17H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 3v18")
     val Book = outline("Book", "M12 6C9 4 5 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-3-1-7-1-10 1zm0 0v14")

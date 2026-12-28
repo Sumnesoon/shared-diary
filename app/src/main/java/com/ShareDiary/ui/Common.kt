@@ -244,7 +244,6 @@ fun Tag(text: String, color: Color = Palette.TextMuted) {
         modifier = Modifier
             .clip(SquircleShape(4.dp))
             .background(Palette.Surface2)
-            .border(1.dp, Palette.Border.copy(alpha = 0.55f), SquircleShape(4.dp))
             .padding(horizontal = 8.dp, vertical = 3.dp)
     )
 }
