@@ -37,6 +37,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,6 +85,10 @@ private fun SettingsContent(vm: AppViewModel, state: UiState) {
         if (tutorial?.visible != true) return@LaunchedEffect
         when (tutorial.step.targetKey) {
             "settings.reminder" -> scrollState.animateScrollTo(0)
+            "settings.about" -> {
+                val bottom = snapshotFlow { scrollState.maxValue }.first { it != Int.MAX_VALUE }
+                scrollState.animateScrollTo(bottom)
+            }
         }
     }
 
@@ -187,7 +193,9 @@ private fun SettingsContent(vm: AppViewModel, state: UiState) {
 
             Hint("若系统限制了自启动或后台运行，提醒可能延后。可在系统设置里给「共同日记」允许自启动与后台运行。")
 
-            SettingRow("关于", Config.APP_VERSION, onClick = { about = true }, icon = AppIcons.Info)
+            Box(Modifier.fillMaxWidth().tutorialTarget("settings.about")) {
+                SettingRow("关于", Config.APP_VERSION, onClick = { about = true }, icon = AppIcons.Info)
+            }
             Spacer(Modifier.height(Dimens.Space8.dp))
         }
     }

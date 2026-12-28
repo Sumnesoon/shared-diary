@@ -63,6 +63,7 @@ private fun AboutContent(back: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val busy = updates.checking
+    val cooldown = updates.cooldownSeconds
     var message by remember { mutableStateOf("") }
     var offer by remember { mutableStateOf<VerifiedRelease?>(null) }
     Column(Modifier.fillMaxSize().background(Palette.Bg)) {
@@ -77,7 +78,13 @@ private fun AboutContent(back: () -> Unit) {
             }
             SectionCard(Palette.ModuleReminder, AppIcons.Refresh, "版本更新") {
                 SettingRow("自动检查版本更新", trailing = { NeutralSwitch(updates.automatic, updates::enable) })
-                SettingRow(if (busy) "正在检查更新…" else "检查更新", onClick = if (busy) null else ({
+                SettingRow(
+                    title = when {
+                        busy -> if (cooldown > 0) "正在检查更新…（${cooldown} 秒）" else "正在检查更新…"
+                        cooldown > 0 -> "检查更新（${cooldown} 秒 后可重试）"
+                        else -> "检查更新"
+                    },
+                    onClick = if (busy || cooldown > 0) null else ({
                     message = ""
                     scope.launch {
                         try {

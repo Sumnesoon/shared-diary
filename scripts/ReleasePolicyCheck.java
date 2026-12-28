@@ -39,6 +39,14 @@ class ReleasePolicyCheck {
                 "2.9.9", 38).getNewer());
             if (input == 0) run.run(); else rejects(run);
         }
+        expect(ReleasePolicyKt.restoredUpdateCooldown(0L, 100000L) == 0L);
+        expect(ReleasePolicyKt.restoredUpdateCooldown(100000L, 100000L) == 15000L);
+        expect(ReleasePolicyKt.restoredUpdateCooldown(100000L, 114999L) == 1L);
+        expect(ReleasePolicyKt.restoredUpdateCooldown(100000L, 115000L) == 0L);
+        expect(ReleasePolicyKt.restoredUpdateCooldown(100000L, 99000L) == 15000L);
+        expect(ReleasePolicyKt.updateCooldownSeconds(15000L) == 15);
+        expect(ReleasePolicyKt.updateCooldownSeconds(1L) == 1);
+        expect(ReleasePolicyKt.updateCooldownSeconds(0L) == 0);
         System.out.println(checked + " release policy checks passed");
     }
 }

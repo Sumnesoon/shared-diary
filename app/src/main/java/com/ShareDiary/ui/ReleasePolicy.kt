@@ -52,6 +52,15 @@ internal fun dbOnlyRelease(
     return VerifiedRelease(name, code, dbNotes, compareRelease(installed, installedCode, name, code), verified = false)
 }
 
+internal const val UPDATE_COOLDOWN_MS = 15_000L
+
+// Reconstruct a bounded cooldown after process recreation, then use a monotonic clock.
+internal fun restoredUpdateCooldown(lastCheck: Long, now: Long): Long =
+    if (lastCheck <= 0L) 0L else UPDATE_COOLDOWN_MS - (now - lastCheck).coerceIn(0L, UPDATE_COOLDOWN_MS)
+
+internal fun updateCooldownSeconds(remainingMs: Long): Int =
+    ((remainingMs.coerceAtLeast(0L) + 999L) / 1000L).toInt()
+
 internal class ReleaseFailure(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 internal fun httpFailure(source: String, code: Int, limitHeader: Boolean) = when {

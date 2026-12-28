@@ -6,7 +6,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.CompositionLocalProvider
 import kotlinx.coroutines.CancellationException
@@ -145,8 +144,13 @@ fun DiaryScreen(
     val resultList = rememberLazyListState()
     LaunchedEffect(query) { if (query.isNotBlank()) resultList.scrollToItem(0) }
     LaunchedEffect(showReader, reduced) {
-        if (reduced) slide.snapTo(if (showReader) 1f else 0f)
-        else slide.animateTo(if (showReader) 1f else 0f, tween(360, easing = PaperMotion.RevealEasing))
+        if (reduced) {
+            slide.snapTo(if (showReader) 1f else 0f)
+        } else {
+            motion.prepare(entry?.id, showReader)
+            slide.animateTo(if (showReader) 1f else 0f, tween(360, easing = PaperMotion.RevealEasing))
+        }
+        if (!showReader) motion.clear()
         dragging = false
         motion.gesture = false
     }
@@ -154,10 +158,12 @@ fun DiaryScreen(
         if (query.isNotEmpty()) { query = ""; focus.clearFocus() } else vm.openLobby()
     }
     PredictiveBackHandler(enabled = !overlayOpen && showReader) { events ->
-        dragging = true
-        motion.gesture = true
         try {
-            events.collect { if (!reduced) slide.snapTo(1f - it.progress) }
+            events.collect {
+                dragging = true
+                motion.gesture = true
+                if (!reduced) slide.snapTo(1f - it.progress)
+            }
             showReader = false
         } catch (cancel: CancellationException) {
             if (showReader) {
@@ -202,11 +208,14 @@ fun DiaryScreen(
     }
 
     CompositionLocalProvider(LocalReaderMotion provides motion) {
-    Box(Modifier.fillMaxSize().onGloballyPositioned { motion.origin = it.positionInRoot() }.background(Palette.Bg)) {
+    Box(Modifier.fillMaxSize().background(Palette.Bg)) {
         if (!showReader || entry == null || slide.value < 1f) {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 translationX = -0.24f * size.width * slide.value
             }) {
+            // Measure inside the translated layer, not its outer modifier
+            // coordinates: shared-title endpoints must be in pane-local space.
+            Box(Modifier.fillMaxSize().onGloballyPositioned { motion.listCoordinates = it }) {
             EntryListPane(
                 backgroundProgress = { slide.value },
                 query = query,
@@ -230,12 +239,14 @@ fun DiaryScreen(
                 onOpenMore = { showMore = true }
             )
             }
+            }
         }
         if ((showReader || slide.value > 0f) && entry != null) {
-            Box(Modifier.fillMaxSize().onGloballyPositioned { motion.readerOrigin = it.positionInRoot() }.graphicsLayer {
+            Box(Modifier.fillMaxSize().graphicsLayer {
                 translationX = size.width * (1f - slide.value)
                 alpha = 1f
             }) {
+            Box(Modifier.fillMaxSize().onGloballyPositioned { motion.readerCoordinates = it }) {
             ReaderPane(
                 state = state,
                 entry = entry,
@@ -261,6 +272,7 @@ fun DiaryScreen(
                 onDeleteComment = vm::deleteEntryComment,
                 onAddReply = { rootId, name, text -> vm.addReply(rootId, name, text) {} }
             )
+            }
             }
         }
         TitleFlight(motion, entry)
@@ -704,12 +716,12 @@ private fun DateGroupCard(
 @Composable
 private fun EntryRow(entry: Entry, selected: Boolean, onClick: () -> Unit) {
     val motion = LocalReaderMotion.current
-    var titlePosition by remember(entry.id) { mutableStateOf(Offset.Zero) }
+    val titleAnchor = remember(entry.id) { TitleAnchor() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(if (selected) Palette.Surface else Color.Transparent)
-            .actionFeedback(true) { motion?.select(entry.id, titlePosition); onClick() }
+            .actionFeedback(true) { motion?.select(entry.id, titleAnchor); onClick() }
             .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -723,13 +735,15 @@ private fun EntryRow(entry: Entry, selected: Boolean, onClick: () -> Unit) {
         Spacer(Modifier.width(13.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = entry.title,
+                SharedTitle(
+                    entry = entry,
                     style = MaterialTheme.typography.bodyLarge,
                     color = Palette.Text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).onGloballyPositioned { titlePosition = it.positionInRoot() }.graphicsLayer { alpha = if (motion?.moving(entry.id) == true) 0f else 1f }
+                    anchor = titleAnchor,
+                    target = false,
+                    modifier = Modifier.weight(1f)
                 )
                 if (entry.isBackfill) {
                     Spacer(Modifier.width(6.dp))

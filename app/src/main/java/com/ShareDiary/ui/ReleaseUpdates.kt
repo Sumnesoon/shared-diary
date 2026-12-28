@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
+import android.os.SystemClock
 import androidx.compose.runtime.*
 import com.ShareDiary.BuildConfig
 import com.ShareDiary.data.Config
@@ -20,7 +21,7 @@ internal class ReleaseUpdates(context: Context, private val scope: CoroutineScop
     private var pending: Deferred<Result<VerifiedRelease>>? = null
     var checking by mutableStateOf(false)
         private set
-    var automatic by mutableStateOf(prefs.getBoolean("auto", false))
+    var automatic by mutableStateOf(prefs.getBoolean("auto", true))
         private set
     var lastCheck by mutableLongStateOf(prefs.getLong("checked", 0L))
         private set
@@ -34,6 +35,29 @@ internal class ReleaseUpdates(context: Context, private val scope: CoroutineScop
     var about by mutableStateOf(false)
     /** 自动检查最多 6 小时一次；失败不重试，避免把 GitHub 的 60 次/小时配额打满。 */
     private val autoIntervalMs = 6L * 60 * 60 * 1000
+
+    private var cooldownUntil = SystemClock.elapsedRealtime() +
+        restoredUpdateCooldown(lastCheck, System.currentTimeMillis())
+    var cooldownSeconds by mutableIntStateOf(updateCooldownSeconds(remainingCooldown()))
+        private set
+    private var cooldownTicker: Job? = null
+
+    init { refreshCooldown() }
+
+    private fun remainingCooldown() = (cooldownUntil - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+
+    private fun refreshCooldown() {
+        cooldownTicker?.cancel()
+        cooldownSeconds = updateCooldownSeconds(remainingCooldown())
+        if (cooldownSeconds > 0) cooldownTicker = scope.launch {
+            while (isActive) {
+                val remaining = remainingCooldown()
+                cooldownSeconds = updateCooldownSeconds(remaining)
+                if (remaining == 0L) break
+                delay(minOf(1000L, remaining))
+            }
+        }
+    }
 
     private fun etagKey(url: String) = "etag:$url"
     private fun bodyKey(url: String) = "body:$url"
@@ -89,11 +113,15 @@ internal class ReleaseUpdates(context: Context, private val scope: CoroutineScop
     // All callers enter on Main. A page leaving composition cancels its wait only.
     suspend fun checkRelease(): VerifiedRelease {
         pending?.let { return it.await().getOrThrow() }
+        if (remainingCooldown() > 0L) throw ReleaseFailure("请等待检查更新冷却结束。")
+        // Reserve the request slot before any suspension, for both manual and automatic checks.
+        cooldownUntil = SystemClock.elapsedRealtime() + UPDATE_COOLDOWN_MS
+        lastCheck = System.currentTimeMillis()
+        prefs.edit().putLong("checked", lastCheck).apply()
+        refreshCooldown()
+        checking = true
+        message = ""
         val task = scope.async(start = CoroutineStart.LAZY) {
-            checking = true
-            lastCheck = System.currentTimeMillis()
-            prefs.edit().putLong("checked", lastCheck).apply()
-            message = ""
             try {
                 val result = withContext(Dispatchers.IO) { query() }
                 if (!result.newer) prompt = false

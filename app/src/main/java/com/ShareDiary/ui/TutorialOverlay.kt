@@ -182,6 +182,12 @@ val TUTORIAL_STEPS: List<TutorialStep> = listOf(
         "settings.reminder"
     ),
     TutorialStep(
+        "检查版本更新",
+        "从首页右上角「账号与成员」进入「通知设置」，点击底部「关于」，再点击「检查更新」，即可查看最新版本并前往 GitHub 下载。\n\n首次安装默认开启自动检查，也可以自行关闭。每次检查后需等待 15 秒才能再次检查。",
+        TutorialScreen.Settings,
+        "settings.about"
+    ),
+    TutorialStep(
         "返回键与结束",
         "返回键会按层级退：先关浮层 → 阅读页回列表 → 列表回大厅 → 大厅退到后台，不会直接退出 App。\n\n教程随时可以从大厅或「更多」里重新打开。",
         TutorialScreen.Lobby
@@ -379,7 +385,8 @@ fun TutorialOverlay(vm: AppViewModel, controller: TutorialController) {
                     .width((cardW / density.density).dp)
                     .onSizeChanged { cardHeight = it.height }
                     .clip(SquircleShape(Dimens.RadiusLarge.dp))
-                    .background(Palette.Surface)
+                    .background(androidx.compose.ui.graphics.lerp(Palette.Surface, Palette.Surface2, 0.72f))
+                    .border(1.dp, Palette.Border, SquircleShape(Dimens.RadiusLarge.dp))
                     .padding(18.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
